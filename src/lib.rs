@@ -745,13 +745,11 @@ fn parse_port(raw: &str) -> Result<u16, &'static str> {
     Ok(port)
 }
 
+/// The origin of an `Origin` header, refused when it carries a path, a query or a fragment.
 fn normalize_origin(origin: &str) -> Option<String> {
-    if origin.find(['/', '?', '#']) != origin.find("://").map(|i| i + 1) {
-        // Reject paths, queries, or fragments on an Origin header.
-        let (_, rest) = origin.split_once("://")?;
-        if rest.contains(['/', '?', '#']) {
-            return None;
-        }
+    let (_, rest) = origin.split_once("://")?;
+    if rest.contains(['/', '?', '#']) {
+        return None;
     }
     parse_url(origin, true, false).ok().map(|p| p.origin)
 }
@@ -1075,6 +1073,8 @@ mod tests {
         assert!(client.check_csrf(false, Some("same-origin"), None));
         assert!(client.check_csrf(false, None, Some("https://app.example.com")));
         assert!(client.check_csrf(false, None, Some("https://APP.EXAMPLE.COM:443")));
+        assert!(!client.check_csrf(false, None, Some("https://app.example.com/")));
+        assert!(!client.check_csrf(false, None, Some("https://app.example.com/path")));
         assert!(!client.check_csrf(false, Some("same-origin"), Some("https://evil.example")));
         assert!(!client.check_csrf(false, Some("cross-site"), Some("https://app.example.com")));
     }

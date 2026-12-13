@@ -1,0 +1,26 @@
+[package]
+name = "oidc-login"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/optionfactory/oidc-login"
+description = "Generic OpenID Connect browser login with PKCE, CEL claim authorization, signed session cookies, and optional Axum integration"
+
+[features]
+default = ["ureq", "axum"]
+ureq = ["dep:ureq"]
+axum = ["dep:axum", "dep:tokio", "ureq"]
+
+[dependencies]
+aws-lc-rs = "1.20"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "query"], optional = true }
+base64 = "0.23"
+cel = { version = "0.16.1", default-features = false, features = ["regex"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.54", features = ["rt", "sync"], optional = true }
+ureq = { version = "3.6", default-features = false, features = ["rustls"], optional = true }
+
+[dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "sync"] }

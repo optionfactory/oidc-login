@@ -15,6 +15,27 @@ use tokio::sync::OnceCell;
 
 const MAX_LOG_ERROR_BYTES: usize = 128;
 
+/// Stylesheet of the built-in pages, allowed by [`PAGE_CSS_HASH`] in their Content-Security-Policy rather than by
+/// `'unsafe-inline'`.
+const PAGE_CSS: &str = ":root{color-scheme:light dark;--bg:#f3f4f6;--card:#fff;--text:#1d2024;--muted:#60666f;\
+--border:#dde0e4;--accent:#2d6bdb;--accent-text:#fff}\
+@media (prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--text:#e5e7ea;--muted:#99a0aa;\
+--border:#2d333b;--accent:#5d90ef;--accent-text:#0c1016}}\
+*{box-sizing:border-box}\
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);\
+font:15px/1.5 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif}\
+main{width:100%;max-width:380px;padding:28px;border:1px solid var(--border);border-radius:12px;background:var(--card)}\
+header{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;font-weight:600}\
+header img{width:24px;height:24px}\
+p{margin:16px 0 24px;font-size:17px;overflow-wrap:anywhere}\
+a{display:inline-block;padding:8px 18px;border-radius:8px;background:var(--accent);color:var(--accent-text);\
+font-weight:600;text-decoration:none}\
+a:hover{filter:brightness(1.08)}\
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}";
+
+/// `'sha256-…'` source of [`PAGE_CSS`]; a test keeps the two in step.
+const PAGE_CSS_HASH: &str = "'sha256-uaI4MFOr+FFy8Qjoe0F7BR5EI8MbpUtqfcVn0RstLbs='";
+
 /// Error returned by a custom [`OidcAuth::authorize`] hook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthError {
@@ -807,18 +828,26 @@ impl Enabled {
         let resp = if let Some(custom) = &self.render_message {
             custom(status, text)
         } else {
-            let icon = self
+            let (icon, logo) = self
                 .favicon
                 .as_deref()
-                .map(|href| format!(r#"<link rel="icon" href="{}">"#, escape_html(href)))
+                .map(|href| {
+                    let href = escape_html(href);
+                    (
+                        format!(r#"<link rel="icon" href="{href}">"#),
+                        format!(r#"<img src="{href}" alt="">"#),
+                    )
+                })
                 .unwrap_or_default();
+            let title = escape_html(&self.title);
             (
                 status,
                 Html(format!(
                     "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-                     <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title>\
-                     {icon}</head><body><p>{}</p><p><a href=\"/login\">Sign in</a></p></body></html>",
-                    escape_html(&self.title),
+                     <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+                     <meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title>{icon}\
+                     <style>{PAGE_CSS}</style></head><body><main><header>{logo}<span>{title}</span></header>\
+                     <p>{}</p><a href=\"/login\">Sign in</a></main></body></html>",
                     escape_html(text),
                 )),
             )
@@ -863,12 +892,14 @@ fn with_auth_headers_and_cookies(mut resp: Response, cookies: &[String], has_fav
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with("text/html"));
     if is_html && !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
-        let csp = if has_favicon {
-            "default-src 'none'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        } else {
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        };
-        headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp));
+        let img_src = if has_favicon { " img-src 'self';" } else { "" };
+        let csp = format!(
+            "default-src 'none';{img_src} style-src {PAGE_CSS_HASH}; frame-ancestors 'none'; base-uri 'none'; \
+             form-action 'none'"
+        );
+        if let Ok(value) = HeaderValue::from_str(&csp) {
+            headers.insert(header::CONTENT_SECURITY_POLICY, value);
+        }
     }
     for c in cookies {
         if let Ok(val) = c.parse() {
@@ -1291,6 +1322,13 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn page_css_hash_matches_the_stylesheet() {
+        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, PAGE_CSS.as_bytes());
+        let expected = format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(digest));
+        assert_eq!(PAGE_CSS_HASH, expected);
     }
 
     #[test]

@@ -45,6 +45,11 @@ closed):
 
 Configure one authorized redirect URI on the OIDC client: `<public_url>/oidc/callback`.
 
+The application can be published under a path, for example `https://host/mail/`, by a reverse proxy that strips the
+prefix before forwarding (`location /mail/ { proxy_pass http://app/; }`): set `public_url` to `https://host/mail`. The
+routes stay at the root of the application, while the redirect URI, the return after sign-in, and the links of the
+built-in pages carry the prefix.
+
 ## Axum usage
 
 ```rust

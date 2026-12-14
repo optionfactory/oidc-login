@@ -265,6 +265,7 @@ pub struct Client {
     cel_env: Arc<cel::Env>,
     allow_program: cel::Program,
     public_origin: String,
+    base_path: String,
     secure_cookies: bool,
 }
 
@@ -283,6 +284,7 @@ impl Client {
             cel_env,
             allow_program,
             public_origin: public.origin,
+            base_path: public.path,
             secure_cookies: public.scheme == "https",
         })
     }
@@ -293,6 +295,12 @@ impl Client {
 
     pub fn public_origin(&self) -> &str {
         &self.public_origin
+    }
+
+    /// Path of `public_url` without its trailing `/`: empty at the root of the host, `/mail` when the application is
+    /// published under `https://host/mail` by a proxy that strips that prefix.
+    pub fn base_path(&self) -> &str {
+        &self.base_path
     }
 
     pub fn secure_cookies(&self) -> bool {
@@ -657,6 +665,8 @@ pub fn matches_bearer_header(authorization_header: &str, expected: &str) -> bool
 pub(crate) struct ParsedUrl {
     pub scheme: &'static str,
     pub origin: String,
+    /// Without its trailing `/`, so empty for the root.
+    pub path: String,
 }
 
 /// Strictly validates an `https://` (or loopback `http://`, when permitted) URL without userinfo or control chars.
@@ -699,7 +709,10 @@ pub(crate) fn parse_url(
         Some(p) if p != default_port => format!("{scheme}://{host_display}:{p}"),
         _ => format!("{scheme}://{host_display}"),
     };
-    Ok(ParsedUrl { scheme, origin })
+    let path = tail[..tail.find(['?', '#']).unwrap_or(tail.len())]
+        .trim_end_matches('/')
+        .to_string();
+    Ok(ParsedUrl { scheme, origin, path })
 }
 
 fn parse_authority(authority: &str) -> Result<(String, bool, Option<u16>), &'static str> {

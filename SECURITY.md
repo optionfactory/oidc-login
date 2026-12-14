@@ -52,8 +52,9 @@ and stateless HMAC-SHA256 signed session cookies for applications behind a TLS-t
   and panics are logged via `on_event` and return `500 Internal Server Error`.
 - **User identifier and return path**: by default (`user_claim` unset), `Session::user` selects `email` (skipping empty
   strings and tokens where `email_verified` is explicitly `false`), then `preferred_username`, then `sub`, rejecting
-  empty values, values over 256 bytes, or control characters. `return_to` is accepted only when it begins with `/`, does
-  not start with `//` or contain `\`, is at most 1,024 bytes, and contains only printable ASCII (`0x21..0x7f`).
+  empty values, values over 256 bytes, or control characters. `return_to` (prefixed with the path of `public_url` when
+  redirecting after sign-in) is accepted only when it begins with `/`, does not start with `//` or contain `\`, is at
+  most 1,024 bytes, and contains only printable ASCII (`0x21..0x7f`).
 - **Auth route headers**: all responses from `/login`, `/oidc/callback`, `/logout`, and built-in error pages carry
   `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   and a restrictive `Content-Security-Policy` on HTML responses.

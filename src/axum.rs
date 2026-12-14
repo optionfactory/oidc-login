@@ -168,7 +168,8 @@ impl OidcAuth {
         self.mutate(|e| e.title = title)
     }
 
-    /// Optional `<link rel="icon">` href for the built-in error and sign-out pages.
+    /// Optional `<link rel="icon">` href for the built-in error and sign-out pages; a path starting with `/` is a
+    /// path of the application, prefixed with the path of `public_url`.
     pub fn favicon(self, href: impl Into<String>) -> Self {
         let href = href.into();
         self.mutate(|e| e.favicon = Some(href))
@@ -790,7 +791,7 @@ impl Enabled {
             self.secure_attr(),
         );
         with_auth_headers_and_cookies(
-            Redirect::to(&attempt.return_to).into_response(),
+            Redirect::to(&format!("{}{}", self.client.base_path(), attempt.return_to)).into_response(),
             &[session_cookie, updated_login_cookie],
             self.favicon.is_some(),
         )
@@ -828,11 +829,16 @@ impl Enabled {
         let resp = if let Some(custom) = &self.render_message {
             custom(status, text)
         } else {
+            let base = self.client.base_path();
             let (icon, logo) = self
                 .favicon
                 .as_deref()
                 .map(|href| {
-                    let href = escape_html(href);
+                    let href = if href.starts_with('/') && !href.starts_with("//") {
+                        escape_html(&format!("{base}{href}"))
+                    } else {
+                        escape_html(href)
+                    };
                     (
                         format!(r#"<link rel="icon" href="{href}">"#),
                         format!(r#"<img src="{href}" alt="">"#),
@@ -847,8 +853,9 @@ impl Enabled {
                      <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
                      <meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title>{icon}\
                      <style>{PAGE_CSS}</style></head><body><main><header>{logo}<span>{title}</span></header>\
-                     <p>{}</p><a href=\"/login\">Sign in</a></main></body></html>",
+                     <p>{}</p><a href=\"{}/login\">Sign in</a></main></body></html>",
                     escape_html(text),
+                    escape_html(base),
                 )),
             )
                 .into_response()
@@ -1319,6 +1326,89 @@ mod tests {
                     .unwrap()
                     .contains("app_session=; Path=/; Max-Age=0")
             );
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn public_url_path_prefixes_the_return_after_login_and_the_page_links() {
+        let (idp_url, nonces) = spawn_mock_idp(vec![], true).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let app_url = format!("http://{}", listener.local_addr().unwrap());
+        // The application answers at the root, as behind a proxy that strips the `/mail` of `public_url`.
+        let config: Config = serde_json::from_value(json!({
+            "issuer": idp_url,
+            "client_id": "test-client",
+            "client_secret": "test-secret",
+            "public_url": format!("{app_url}/mail/"),
+            "allow": "true",
+        }))
+        .unwrap();
+        let auth = OidcAuth::new(Some(config))
+            .unwrap()
+            .cookie_prefix("app")
+            .favicon("/favicon.svg");
+        assert_eq!(
+            auth.client().unwrap().config().redirect_uri(),
+            format!("{app_url}/mail/oidc/callback")
+        );
+        let router = Router::new()
+            .merge(auth.routes())
+            .merge(auth.protect(Router::new().route("/inbox", get(|| async { "ok" }))));
+        tokio::spawn(axum::serve(listener, router).into_future());
+
+        tokio::task::spawn_blocking(move || {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .build()
+                .into();
+            let param = |url: &str, name: &str| {
+                url.split(&format!("{name}="))
+                    .nth(1)
+                    .unwrap()
+                    .split('&')
+                    .next()
+                    .unwrap()
+                    .to_string()
+            };
+            let first_cookie = |resp: &axum::http::Response<ureq::Body>| {
+                resp.headers()
+                    .get("set-cookie")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .split(';')
+                    .next()
+                    .unwrap()
+                    .to_string()
+            };
+
+            let login = agent.get(&format!("{app_url}/inbox?q=1")).call().unwrap();
+            assert_eq!(login.status(), 303);
+            let provider_url = login.headers().get("location").unwrap().to_str().unwrap().to_string();
+            nonces.blocking_lock().push(param(&provider_url, "nonce"));
+            let callback = agent
+                .get(&format!(
+                    "{app_url}/oidc/callback?code=abc&state={}",
+                    param(&provider_url, "state")
+                ))
+                .header("Cookie", &first_cookie(&login))
+                .call()
+                .unwrap();
+            assert_eq!(callback.status(), 303);
+            assert_eq!(callback.headers().get("location").unwrap(), "/mail/inbox?q=1");
+
+            let page = agent
+                .get(&format!("{app_url}/logout"))
+                .call()
+                .unwrap()
+                .into_body()
+                .read_to_string()
+                .unwrap();
+            assert!(page.contains(r#"<a href="/mail/login">"#), "{page}");
+            assert!(page.contains(r#"<link rel="icon" href="/mail/favicon.svg">"#), "{page}");
         })
         .await
         .unwrap();
